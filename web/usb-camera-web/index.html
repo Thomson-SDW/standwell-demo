@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Standwell USB Camera Web Demo</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+    }
+    header {
+      background: #1e293b;
+      border-bottom: 1px solid #334155;
+      padding: 16px 24px;
+      display: flex; align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap; gap: 12px;
+    }
+    header h1 { font-size: 20px; color: #38bdf8; }
+    header a { color: #94a3b8; text-decoration: none; font-size: 14px; }
+    header a:hover { color: #38bdf8; }
+    .container { max-width: 1000px; margin: 0 auto; padding: 24px; }
+    .preview-area {
+      background: #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid #334155;
+      aspect-ratio: 16/9;
+      display: flex; align-items: center;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+    .preview-area video {
+      width: 100%; height: 100%;
+      object-fit: contain;
+    }
+    .placeholder {
+      text-align: center;
+      color: #64748b;
+    }
+    .placeholder .icon { font-size: 48px; margin-bottom: 12px; }
+    .controls {
+      display: flex; gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+    select, button {
+      padding: 10px 20px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    select:hover, button:hover { border-color: #38bdf8; }
+    button.primary { background: #0284c7; border-color: #0284c7; color: white; }
+    button.primary:hover { background: #0369a1; }
+    button.snapshot { background: #0d9488; border-color: #0d9488; color: white; }
+    button.snapshot:hover { background: #0f766e; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .info { color: #94a3b8; font-size: 13px; }
+    .info span { color: #38bdf8; }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .gallery img {
+      width: 100%; aspect-ratio: 16/9;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 2px solid #334155;
+    }
+    footer {
+      text-align: center;
+      padding: 32px;
+      color: #475569;
+      font-size: 13px;
+    }
+    footer a { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Standwell USB Camera Web Demo</h1>
+      <p style="font-size:13px;color:#64748b;margin-top:4px">WebUSB / MediaDevices API — No driver needed</p>
+    </div>
+    <a href="https://standwell.cn" target="_blank">standwell.cn &rarr;</a>
+  </header>
+
+  <div class="container">
+    <div class="preview-area" id="previewArea">
+      <div class="placeholder" id="placeholder">
+        <div class="icon">📷</div>
+        <p>Select a camera to start preview</p>
+      </div>
+      <video id="video" autoplay playsinline style="display:none"></video>
+      <canvas id="canvas" style="display:none"></canvas>
+    </div>
+
+    <div class="controls">
+      <select id="cameraSelect">
+        <option value="">-- Select Camera --</option>
+      </select>
+      <select id="resolutionSelect">
+        <option value="">Default Resolution</option>
+        <option value="640x480">640×480 (VGA)</option>
+        <option value="1280x720">1280×720 (HD)</option>
+        <option value="1920x1080">1920×1080 (Full HD)</option>
+        <option value="3840x2160">3840×2160 (4K UHD)</option>
+      </select>
+      <button class="primary" id="startBtn" onclick="startCamera()">Start</button>
+      <button onclick="stopCamera()">Stop</button>
+      <button class="snapshot" onclick="takeSnapshot()">Snapshot</button>
+    </div>
+
+    <div class="info">
+      Device: <span id="deviceInfo">—</span> |
+      Resolution: <span id="resInfo">—</span> |
+      FPS: <span id="fpsInfo">—</span>
+    </div>
+
+    <h3 style="margin-top:24px;margin-bottom:12px">Snapshots</h3>
+    <div class="gallery" id="gallery"></div>
+  </div>
+
+  <footer>
+    Standwell Technology — <a href="https://standwell.cn">standwell.cn</a>
+  </footer>
+
+  <script>
+    let stream = null;
+    let fpsTimer = null;
+    let frameCount = 0;
+
+    async function listCameras() {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cameras = devices.filter(d => d.kind === 'videoinput');
+      const select = document.getElementById('cameraSelect');
+      select.innerHTML = '<option value="">-- Select Camera --</option>';
+      cameras.forEach((cam, i) => {
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `Camera ${i + 1}`;
+        select.appendChild(opt);
+      });
+      return cameras;
+    }
+
+    async function startCamera() {
+      const deviceId = document.getElementById('cameraSelect').value;
+      const res = document.getElementById('resolutionSelect').value;
+      const [w, h] = res ? res.split('x').map(Number) : [undefined, undefined];
+
+      if (stream) stopCamera();
+
+      const constraints = {
+        video: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          width: w ? { ideal: w } : { ideal: 1920 },
+          height: h ? { ideal: h } : { ideal: 1080 },
+        }
+      };
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        const video = document.getElementById('video');
+        video.srcObject = stream;
+        video.style.display = 'block';
+        document.getElementById('placeholder').style.display = 'none';
+
+        const track = stream.getVideoTracks()[0];
+        const settings = track.getSettings();
+        document.getElementById('deviceInfo').textContent = track.label || 'Standwell USB Camera';
+        document.getElementById('resInfo').textContent = `${settings.width}×${settings.height}`;
+
+        frameCount = 0;
+        fpsTimer = setInterval(() => {
+          document.getElementById('fpsInfo').textContent = `${frameCount} fps`;
+          frameCount = 0;
+        }, 1000);
+
+        video.addEventListener('play', () => {
+          function countFrame() {
+            if (!stream) return;
+            frameCount++;
+            requestAnimationFrame(countFrame);
+          }
+          requestAnimationFrame(countFrame);
+        });
+      } catch (err) {
+        alert(`Camera error: ${err.message}`);
+      }
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      if (fpsTimer) { clearInterval(fpsTimer); fpsTimer = null; }
+      const video = document.getElementById('video');
+      video.style.display = 'none';
+      video.srcObject = null;
+      document.getElementById('placeholder').style.display = '';
+      document.getElementById('deviceInfo').textContent = '—';
+      document.getElementById('resInfo').textContent = '—';
+      document.getElementById('fpsInfo').textContent = '—';
+    }
+
+    function takeSnapshot() {
+      const video = document.getElementById('video');
+      if (!video.srcObject) return;
+
+      const canvas = document.getElementById('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+
+      const link = document.createElement('a');
+      const ts = new Date().toISOString().replace(/[:.]/g, '-');
+      link.download = `standwell-snapshot-${ts}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+
+      const img = document.createElement('img');
+      img.src = canvas.toDataURL('image/png');
+      img.title = ts;
+      document.getElementById('gallery').prepend(img);
+    }
+
+    navigator.mediaDevices.addEventListener('devicechange', listCameras);
+    listCameras();
+  </script>
+</body>
+</html>

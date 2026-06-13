@@ -1,0 +1,6 @@
+# Standwell Demo Dependencies
+# Install: pip install -r requirements.txt
+
+opencv-python>=4.8.0
+numpy>=1.24.0
+pyserial>=3.5

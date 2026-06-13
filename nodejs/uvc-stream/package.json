@@ -1,0 +1,15 @@
+{
+  "name": "standwell-uvc-stream",
+  "version": "1.0.0",
+  "description": "Standwell UVC camera stream relay server",
+  "main": "relay.js",
+  "scripts": {
+    "start": "node relay.js",
+    "dev": "node --watch relay.js"
+  },
+  "keywords": ["uvc", "camera", "standwell", "usb-camera", "video-capture"],
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.16.0"
+  }
+}
